@@ -1,164 +1,1824 @@
 <!DOCTYPE html>
+<!--
+  FaceSense single-page frontend.
+  Contains both views in one file:
+    • Scanner view (default, URL "/")      — live webcam verification dashboard
+    • Admin view   (URL "/#admin")         — enroll identities, view gallery, audit stream
+  Everything (markup, styles, face-tracking overlay and app logic) is in this one file.
+-->
 <html lang="en">
 <head>
+  <!-- Character encoding for emoji / symbols used in the UI -->
   <meta charset="UTF-8" />
+  <!-- Responsive layout on small screens -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Tab title (switched by JavaScript when changing views) -->
   <title>FaceSense &mdash; Autonomous Biometric Intelligence</title>
+  <!-- Tab icon -->
+  <link rel="icon" type="image/svg+xml" href='data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"%3E %3Crect width="64" height="64" rx="12" fill="#07111c"/%3E %3Cpath d="M32 10a22 22 0 1 0 22 22" fill="none" stroke="#82f7b2" stroke-width="2"/%3E %3Cpath d="M32 20a12 12 0 1 0 12 12" fill="none" stroke="#82f7b2" stroke-width="2"/%3E %3Ccircle cx="32" cy="32" r="4" fill="#81d8ff"/%3E %3C/svg%3E' />
+  <!-- Warm up connections to the Google Fonts servers -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- Space Grotesk (UI text) and JetBrains Mono (numbers / labels) -->
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+  <!-- Font Awesome icon set used by buttons and headers -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
-  <link rel="stylesheet" href="styles.css?v=neo_redesign_v1" />
+
+  <style>
+    /* ==========================================================================
+       Neobrutalist design system: thick borders, hard shadows, bright accents
+       ========================================================================== */
+
+    /* ── Design tokens (colours and sizes reused everywhere) ─────────────────── */
+    :root {
+      --neo-bg: #F8F5EE;          /* page background (warm off-white) */
+      --neo-border: #121212;      /* border colour (near black) */
+      --neo-shadow: #121212;      /* hard drop-shadow colour */
+      --neo-card-bg: #FFFFFF;     /* card background */
+      --neo-text: #121212;        /* main text colour */
+      --neo-text-muted: #5A5A5A;  /* secondary text colour */
+      --neo-yellow: #FFE600;      /* primary accent */
+      --neo-mint: #00F076;        /* success accent */
+      --neo-cyan: #38E8FF;        /* info accent */
+      --neo-pink: #FF66A1;        /* highlight accent */
+      --neo-coral: #FF4365;       /* error / danger accent */
+      --neo-orange: #FF8A00;      /* warning accent */
+      --neo-lavender: #E4DCFF;    /* soft accent for pills */
+      --border-thick: 3px;        /* standard border width */
+      --radius-card: 16px;        /* card corner radius */
+      --radius-btn: 12px;         /* button corner radius */
+      --radius-pill: 999px;       /* fully rounded pill */
+      --shadow-offset: 5px;       /* card shadow offset */
+    }
+
+    /* Reset default margins and use border-box sizing everywhere */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* The "hidden" attribute must win over any display rule (used for view switching) */
+    [hidden] { display: none !important; }
+
+    /* Page base: fonts, colours and the dotted background pattern */
+    body {
+      font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--neo-bg);
+      color: var(--neo-text);
+      min-height: 100vh;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+      /* two offset dot grids form a checkerboard of dots */
+      background-image:
+        radial-gradient(#121212 1.2px, transparent 1.2px),
+        radial-gradient(#121212 1.2px, var(--neo-bg) 1.2px);
+      background-size: 32px 32px;
+      background-position: 0 0, 16px 16px;
+      overflow-x: hidden;
+    }
+
+    /* ── Low-light "ring light": full-screen white overlay ───────────────────── */
+    .screen-light-overlay {
+      position: fixed;           /* cover the viewport regardless of scroll */
+      inset: 0;
+      background-color: #ffffff; /* pure white lights the user's face */
+      opacity: 0;                /* invisible until activated */
+      pointer-events: none;      /* clicks pass through while hidden */
+      z-index: 999999;           /* above everything */
+      transition: opacity 0.15s ease-out;
+    }
+    /* When active: show the overlay and let it capture clicks (click to dismiss) */
+    body.screen-light-active .screen-light-overlay { opacity: 1; pointer-events: auto; }
+    /* When active: drop the dotted background so the screen is fully white */
+    body.screen-light-active { background-color: #ffffff !important; background-image: none !important; }
+
+    /* ── Scrolling ticker bar at the top of each view ────────────────────────── */
+    .marquee-bar {
+      background: var(--neo-yellow);
+      color: var(--neo-border);
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 800;
+      font-size: 0.8rem;
+      letter-spacing: 0.08em;
+      padding: 8px 0;
+      border-bottom: var(--border-thick) solid var(--neo-border);
+      overflow: hidden;          /* clip the scrolling text */
+      white-space: nowrap;       /* keep text on one line */
+    }
+    /* The text is duplicated in the HTML, so scrolling by 50% loops seamlessly */
+    .marquee-track { display: inline-block; animation: marquee-scroll 32s linear infinite; will-change: transform; }
+    @keyframes marquee-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+
+    /* ── Page container ──────────────────────────────────────────────────────── */
+    .app-shell { max-width: 1360px; margin: 0 auto; padding: 24px 20px 48px; display: flex; flex-direction: column; gap: 24px; }
+
+    /* ── Top navigation bar ──────────────────────────────────────────────────── */
+    .app-nav {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      background: var(--neo-card-bg);
+      border: var(--border-thick) solid var(--neo-border);
+      border-radius: var(--radius-card);
+      padding: 14px 24px;
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--neo-shadow);
+    }
+    /* Left (brand) and right (buttons) groups */
+    .nav-left, .nav-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    /* Brand link: icon + title */
+    .brand-mark { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--neo-border); }
+    /* Square yellow logo tile */
+    .brand-icon-box {
+      width: 44px; height: 44px; background: var(--neo-yellow);
+      border: var(--border-thick) solid var(--neo-border); border-radius: 10px;
+      display: grid; place-items: center; font-size: 1.4rem; box-shadow: 2px 2px 0 var(--neo-border);
+    }
+    /* Product name */
+    .brand-title { font-size: 1.6rem; font-weight: 900; letter-spacing: -0.04em; text-transform: uppercase; }
+    /* "Engine online" pill next to the brand */
+    .system-status-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--neo-lavender); border: 2px solid var(--neo-border); border-radius: var(--radius-pill);
+      padding: 6px 14px; font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: 0.05em;
+    }
+    /* Pulsing green dot inside the status pill */
+    .status-pulse-dot {
+      width: 9px; height: 9px; background: var(--neo-mint); border: 1.5px solid var(--neo-border);
+      border-radius: 50%; box-shadow: 0 0 6px rgba(0, 240, 118, 0.6); animation: pulse-glow 1.8s infinite;
+    }
+    @keyframes pulse-glow { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.2); opacity: 0.7; } }
+
+    /* ── Buttons ─────────────────────────────────────────────────────────────── */
+    .neo-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 10px 18px; font-family: 'Space Grotesk', sans-serif; font-size: 0.95rem; font-weight: 800;
+      text-transform: uppercase; letter-spacing: 0.03em; color: var(--neo-border); background: var(--neo-card-bg);
+      border: var(--border-thick) solid var(--neo-border); border-radius: var(--radius-btn);
+      box-shadow: 3px 3px 0 var(--neo-shadow); cursor: pointer; text-decoration: none; user-select: none;
+      transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.15s ease;
+    }
+    /* Lift on hover, press down on click */
+    .neo-btn:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--neo-shadow); }
+    .neo-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--neo-shadow); }
+    /* Colour variants */
+    .neo-btn-primary { background: var(--neo-yellow); }   .neo-btn-primary:hover { background: #ffeb33; }
+    .neo-btn-mint { background: var(--neo-mint); }        .neo-btn-mint:hover { background: #20ff8e; }
+    .neo-btn-secondary { background: var(--neo-cyan); }   .neo-btn-secondary:hover { background: #5dedff; }
+    .neo-btn-admin { background: var(--neo-lavender); }   .neo-btn-admin:hover { background: #ebdfff; }
+    .neo-btn-danger { background: var(--neo-coral); color: #fff; } .neo-btn-danger:hover { background: #ff294e; }
+    /* Small button used in the audit-log header */
+    .neo-btn-small { padding: 4px 10px; font-size: 0.75rem; }
+    /* Disabled state while a request is in flight */
+    .neo-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none !important; box-shadow: 2px 2px 0 var(--neo-shadow) !important; }
+
+    /* ── Layout grids ────────────────────────────────────────────────────────── */
+    /* Scanner: camera (wider) + dossier columns */
+    .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+    /* Admin: enrollment + side column */
+    .admin-grid-neo { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    /* Admin right-hand column stacks several cards */
+    .admin-side-column { display: flex; flex-direction: column; gap: 24px; }
+    /* Collapse to one column on narrow screens */
+    @media (max-width: 1024px) { .dashboard-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 900px) { .admin-grid-neo { grid-template-columns: 1fr; } }
+
+    /* ── Cards ───────────────────────────────────────────────────────────────── */
+    .neo-card {
+      background: var(--neo-card-bg); border: var(--border-thick) solid var(--neo-border);
+      border-radius: var(--radius-card); padding: 24px;
+      box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--neo-shadow);
+      display: flex; flex-direction: column; gap: 20px;
+    }
+    /* Compact card padding for the admin side column */
+    .neo-card.compact { padding: 20px; }
+    /* Card title row: sticker on the left, pill on the right */
+    .card-header-neo { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    /* Sticker-style label */
+    .sticker-tag {
+      display: inline-block; padding: 6px 14px; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;
+      font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--neo-border);
+      border: 2px solid var(--neo-border); border-radius: 8px; box-shadow: 2px 2px 0 var(--neo-border);
+    }
+    .sticker-tag-cyan { background: var(--neo-cyan); }
+    .sticker-tag-pink { background: var(--neo-pink); }
+    /* Small grey info pill */
+    .sensor-pill-neo {
+      font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; font-weight: 700; color: var(--neo-text-muted);
+      background: #ECEAE1; padding: 4px 10px; border-radius: var(--radius-pill); border: 1.5px solid var(--neo-border);
+    }
+    /* Yellow variant used for enrolled-profile chips */
+    .sensor-pill-neo.profile-chip { background: #fef08a; color: var(--neo-border); }
+
+    /* ── Camera viewport (scanner) ───────────────────────────────────────────── */
+    .camera-wrapper-neo {
+      position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 520px; background: #0A0A0A;
+      border: var(--border-thick) solid var(--neo-border); border-radius: 12px; overflow: hidden;
+      box-shadow: 3px 3px 0 var(--neo-shadow);
+    }
+    /* Video fills the frame (cropped, not letterboxed) */
+    .camera-wrapper-neo video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    /* face-tracker canvas sits on top of the video */
+    .camera-wrapper-neo canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
+    /* Decorative yellow corner marks */
+    .camera-corners-neo { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+    .c-corner-neo { position: absolute; width: 22px; height: 22px; border-color: rgba(255, 230, 0, 0.9); border-style: solid; }
+    .c-corner-neo.tl { top: 12px; left: 12px; border-width: 3px 0 0 3px; }
+    .c-corner-neo.tr { top: 12px; right: 12px; border-width: 3px 3px 0 0; }
+    .c-corner-neo.bl { bottom: 12px; left: 12px; border-width: 0 0 3px 3px; }
+    .c-corner-neo.br { bottom: 12px; right: 12px; border-width: 0 3px 3px 0; }
+    /* Subtle CRT-style scanlines over the feed */
+    .scan-overlay-neo {
+      position: absolute; inset: 0; pointer-events: none; z-index: 3;
+      background: repeating-linear-gradient(0deg, rgba(0,0,0,0.15), rgba(0,0,0,0.15) 1px, transparent 1px, transparent 3px);
+    }
+    /* Big Scan button row under the camera */
+    .viewport-actions-neo { display: flex; gap: 12px; }
+    .viewport-actions-neo .neo-btn { flex: 1; padding: 16px; font-size: 1.15rem; }
+
+    /* ── Verification dossier (scanner right column) ─────────────────────────── */
+    .identity-status-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    /* Status badge; colour is driven by the state classes below */
+    .status-badge-neo {
+      font-family: 'JetBrains Mono', monospace; font-size: 0.82rem; font-weight: 800; text-transform: uppercase;
+      letter-spacing: 0.05em; padding: 6px 14px; border: 2px solid var(--neo-border); border-radius: var(--radius-pill);
+      background: var(--neo-yellow); box-shadow: 2px 2px 0 var(--neo-border); transition: all 0.2s ease;
+    }
+    .status-badge-neo.success-state { background: var(--neo-mint) !important; color: #000 !important; }
+    .status-badge-neo.error-state { background: var(--neo-coral) !important; color: #fff !important; }
+    .status-badge-neo.warning-state { background: var(--neo-orange) !important; color: #000 !important; }
+    /* Avatar + identified name block */
+    .subject-hero-neo {
+      display: flex; align-items: center; gap: 18px; background: #FAF8F2;
+      border: var(--border-thick) solid var(--neo-border); border-radius: 14px; padding: 16px 20px;
+      box-shadow: 3px 3px 0 var(--neo-border);
+    }
+    /* Square avatar showing the person's initials */
+    .avatar-neo {
+      width: 68px; height: 68px; background: var(--neo-yellow); border: var(--border-thick) solid var(--neo-border);
+      border-radius: 12px; display: grid; place-items: center; font-size: 2rem; font-weight: 900;
+      box-shadow: 2px 2px 0 var(--neo-border); flex-shrink: 0; transition: background 0.2s ease;
+    }
+    .subject-text-group { display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+    .subject-sub-label { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; font-weight: 700; color: var(--neo-text-muted); letter-spacing: 0.06em; text-transform: uppercase; }
+    /* Large name; long names are truncated with an ellipsis */
+    .subject-title { font-size: 1.8rem; font-weight: 900; letter-spacing: -0.03em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    /* Confidence meter */
+    .confidence-block-neo { display: flex; flex-direction: column; gap: 8px; }
+    .confidence-header-neo { display: flex; justify-content: space-between; align-items: center; font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; font-weight: 800; }
+    .conf-value { font-size: 1.25rem; font-weight: 900; }
+    .neo-progress-track {
+      width: 100%; height: 20px; background: #E8E5DC; border: var(--border-thick) solid var(--neo-border);
+      border-radius: var(--radius-pill); overflow: hidden; box-shadow: 2px 2px 0 var(--neo-border);
+    }
+    /* Fill width is set from JavaScript (0–100%) */
+    .neo-progress-bar { height: 100%; width: 0%; background: var(--neo-mint); border-right: 2px solid var(--neo-border); transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+    /* 2×2 metric tiles */
+    .metrics-grid-neo { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .metric-cell-neo { border: var(--border-thick) solid var(--neo-border); border-radius: 12px; padding: 12px 16px; box-shadow: 3px 3px 0 var(--neo-border); display: flex; flex-direction: column; gap: 4px; }
+    .cell-yellow { background: #FFF9D2; }
+    .cell-mint { background: #D6FFE8; }
+    .cell-cyan { background: #E0FAFF; }
+    .cell-pink { background: #FFE6EE; }
+    .m-label-neo { font-family: 'JetBrains Mono', monospace; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--neo-text-muted); letter-spacing: 0.04em; }
+    .m-val-neo { font-size: 1.15rem; font-weight: 900; color: var(--neo-border); font-family: 'JetBrains Mono', monospace; }
+
+    /* ── Activity / audit log (shared by both views) ─────────────────────────── */
+    .micro-activity-section { display: flex; flex-direction: column; gap: 10px; border-top: 2px dashed #D5D2C8; padding-top: 14px; }
+    .micro-activity-top { display: flex; justify-content: space-between; align-items: center; }
+    .micro-activity-header { font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--neo-text-muted); }
+    /* Scrollable list of rows */
+    .admin-activity-list-neo { display: flex; flex-direction: column; gap: 8px; max-height: 380px; overflow-y: auto; }
+    .admin-activity-list-neo.short { max-height: 140px; }
+    /* One log row: text on the left, status tag on the right */
+    .activity-row-neo {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px;
+      background: #FAF8F2; border: 2px solid var(--neo-border); border-radius: 8px;
+      font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; font-weight: 600;
+    }
+    .activity-row-neo .act-name { font-weight: 800; }
+    .activity-row-neo .act-desc { color: var(--neo-text-muted); font-size: 0.72rem; }
+    .activity-row-neo .act-status { padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 800; border: 1px solid var(--neo-border); }
+    .activity-row-neo .act-status.ok { background: var(--neo-mint); }
+    .activity-row-neo .act-status.warn { background: var(--neo-coral); color: #fff; }
+
+    /* ── Toast notification (bottom-right) ───────────────────────────────────── */
+    .toast {
+      position: fixed; bottom: 24px; right: 24px; background: var(--neo-border); color: #fff;
+      border: 2px solid var(--neo-border); border-radius: 10px; padding: 12px 20px;
+      font-family: 'Space Grotesk', sans-serif; font-size: 0.95rem; font-weight: 700;
+      box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.4);
+      transform: translateY(120%); opacity: 0;  /* parked off-screen until .visible */
+      transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.2s ease;
+      z-index: 100000; pointer-events: none;
+    }
+    .toast.visible { transform: translateY(0); opacity: 1; }
+    .toast.error { background: var(--neo-coral); }
+
+    /* ── Admin enrollment form ───────────────────────────────────────────────── */
+    .enrollment-form-neo { display: flex; flex-direction: column; gap: 16px; }
+    .neo-input-group { display: flex; flex-direction: column; gap: 6px; }
+    .neo-input-group label { font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; font-weight: 800; text-transform: uppercase; }
+    .neo-input {
+      width: 100%; padding: 12px 16px; font-family: 'Space Grotesk', sans-serif; font-size: 1rem; font-weight: 700;
+      color: var(--neo-border); background: #FAF8F2; border: var(--border-thick) solid var(--neo-border);
+      border-radius: var(--radius-btn); outline: none; box-shadow: 2px 2px 0 var(--neo-border); transition: box-shadow 0.15s ease;
+    }
+    .neo-input:focus { background: #FFF; box-shadow: 4px 4px 0 var(--neo-border); }
+    /* Enrollment camera preview */
+    .admin-video-box-neo { width: 100%; aspect-ratio: 4 / 3; background: #000; border: var(--border-thick) solid var(--neo-border); border-radius: 12px; overflow: hidden; }
+    .admin-video-box-neo video { width: 100%; height: 100%; object-fit: cover; }
+    /* Full-width enroll button */
+    .enroll-btn { width: 100%; padding: 14px; font-size: 15px; }
+    /* Enrolled-profile chip list */
+    .profile-list-label { font-size: 11px; font-weight: 800; text-transform: uppercase; color: #64748b; margin-bottom: 8px; }
+    .profile-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 120px; overflow-y: auto; }
+
+    /* ── "Session ended" screen shown after End Session ──────────────────────── */
+    .session-ended { display: flex; flex-direction: column; height: 100vh; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 40px; }
+  </style>
 </head>
 <body>
 
-  <!-- Top Marquee Ticker -->
-  <div class="marquee-bar">
-    <div class="marquee-track">
-      ★ FACESENSE AUTONOMOUS BIOMETRIC SUITE ★ ARCFACE RESNET-100 ★ FASNET DUAL-CROP ANTI-SPOOF ★ 60 FPS BLAZEFACE REAL-TIME ★ ZERO MANUAL CLICKS REQUIRED ★ OCULAR &amp; OCCLUSION ROBUST ★ &nbsp;&nbsp;&nbsp;&nbsp;
-      ★ FACESENSE AUTONOMOUS BIOMETRIC SUITE ★ ARCFACE RESNET-100 ★ FASNET DUAL-CROP ANTI-SPOOF ★ 60 FPS BLAZEFACE REAL-TIME ★ ZERO MANUAL CLICKS REQUIRED ★ OCULAR &amp; OCCLUSION ROBUST ★
+  <!-- White overlay used as a screen "ring light" for dark rooms (toggled by JS) -->
+  <div id="screenLightOverlay" class="screen-light-overlay"></div>
+
+  <!-- ===================================================================== -->
+  <!-- SCANNER VIEW (default)                                                 -->
+  <!-- ===================================================================== -->
+  <div id="userView">
+
+    <!-- Scrolling ticker (text repeated twice for a seamless loop) -->
+    <div class="marquee-bar">
+      <div class="marquee-track">
+        ★ FACESENSE AUTONOMOUS BIOMETRIC SUITE ★ ARCFACE RESNET-100 ★ FASNET ANTI-SPOOF ★ 60 FPS BLAZEFACE REAL-TIME ★ OCCLUSION ROBUST ★ &nbsp;&nbsp;&nbsp;&nbsp;
+        ★ FACESENSE AUTONOMOUS BIOMETRIC SUITE ★ ARCFACE RESNET-100 ★ FASNET ANTI-SPOOF ★ 60 FPS BLAZEFACE REAL-TIME ★ OCCLUSION ROBUST ★
+      </div>
+    </div>
+
+    <div class="app-shell">
+
+      <!-- Navigation: brand on the left, actions on the right -->
+      <header class="app-nav">
+        <div class="nav-left">
+          <!-- Brand link returns to the scanner view -->
+          <a href="#" class="brand-mark">
+            <div class="brand-icon-box">⚡</div>
+            <span class="brand-title">FaceSense</span>
+          </a>
+          <!-- Static "engine online" indicator -->
+          <div class="system-status-pill">
+            <span class="status-pulse-dot"></span>
+            <span>Biometric Engine v2.4</span>
+          </div>
+        </div>
+
+        <div class="nav-right">
+          <!-- Download the scan history as Excel (CSV fallback) -->
+          <button class="neo-btn neo-btn-mint" id="exportLogBtn" title="Export audit and scan reports to Excel / CSV">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Export Logs</span>
+          </button>
+          <!-- Switch to the admin view -->
+          <a href="#admin" class="neo-btn neo-btn-admin">
+            <i class="fa-solid fa-shield-halved"></i>
+            <span>Admin Portal</span>
+          </a>
+        </div>
+      </header>
+
+      <!-- Two-column dashboard -->
+      <main class="dashboard-grid">
+
+        <!-- Left column: live camera feed -->
+        <section class="neo-card">
+          <div class="card-header-neo">
+            <span class="sticker-tag sticker-tag-cyan">OPTICAL SENSOR // LIVE FEED</span>
+            <span class="sensor-pill-neo">60 FPS &bull; REAL-TIME</span>
+          </div>
+
+          <!-- Video container; the face tracker adds its canvas inside it -->
+          <div class="camera-wrapper-neo" id="userVideoContainer">
+            <video id="webcamVideo" autoplay playsinline muted></video>
+            <!-- Scanline effect -->
+            <div class="scan-overlay-neo"></div>
+            <!-- Corner marks -->
+            <div class="camera-corners-neo">
+              <div class="c-corner-neo tl"></div>
+              <div class="c-corner-neo tr"></div>
+              <div class="c-corner-neo bl"></div>
+              <div class="c-corner-neo br"></div>
+            </div>
+          </div>
+
+          <!-- Manual scan (also triggers the low-light flash in dark rooms) -->
+          <div class="viewport-actions-neo">
+            <button class="neo-btn neo-btn-primary" id="scanButton">
+              <i class="fa-solid fa-bolt"></i>
+              <span class="btn-text">Scan</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Right column: verification result -->
+        <section class="neo-card">
+
+          <!-- Title + current status badge -->
+          <div class="identity-status-row">
+            <span class="sticker-tag sticker-tag-pink">VERIFICATION DOSSIER</span>
+            <div class="status-badge-neo" id="matchStatusBadge">👀 Auto-Scanning...</div>
+          </div>
+
+          <!-- Avatar initials + identified name -->
+          <div class="subject-hero-neo">
+            <div class="avatar-neo" id="matchAvatar">?</div>
+            <div class="subject-text-group">
+              <span class="subject-sub-label">IDENTIFIED SUBJECT</span>
+              <h1 class="subject-title" id="matchName">Waiting...</h1>
+            </div>
+          </div>
+
+          <!-- Confidence percentage and bar -->
+          <div class="confidence-block-neo">
+            <div class="confidence-header-neo">
+              <span><i class="fa-solid fa-gauge-high"></i> Confidence Score</span>
+              <span class="conf-value" id="confidenceScore">0%</span>
+            </div>
+            <div class="neo-progress-track">
+              <div class="neo-progress-bar" id="meterFill"></div>
+            </div>
+          </div>
+
+          <!-- Metric tiles: two live values, two static model labels -->
+          <div class="metrics-grid-neo">
+            <div class="metric-cell-neo cell-yellow">
+              <span class="m-label-neo">Cosine Distance</span>
+              <span class="m-val-neo" id="distanceValue">&mdash;</span>
+            </div>
+            <div class="metric-cell-neo cell-mint">
+              <span class="m-label-neo">Inference Latency</span>
+              <span class="m-val-neo" id="latencyValue">&mdash;</span>
+            </div>
+            <div class="metric-cell-neo cell-cyan">
+              <span class="m-label-neo">Embedding Model</span>
+              <span class="m-val-neo">ArcFace ResNet</span>
+            </div>
+            <div class="metric-cell-neo cell-pink">
+              <span class="m-label-neo">Liveness Gate</span>
+              <span class="m-val-neo">FasNet</span>
+            </div>
+          </div>
+
+          <!-- Recent activity (mirrors the admin audit stream) -->
+          <div class="micro-activity-section">
+            <div class="micro-activity-top">
+              <span class="micro-activity-header"><i class="fa-solid fa-list-check"></i> Recent Audit Log</span>
+              <button class="neo-btn neo-btn-small" id="exportLogBtnMini" title="Download logs">
+                <i class="fa-solid fa-file-excel"></i> Export
+              </button>
+            </div>
+            <div id="activityList" class="admin-activity-list-neo short">
+              <div class="activity-row-neo">
+                <div>
+                  <div class="act-name">Autonomous Engine</div>
+                  <div class="act-desc">System online &amp; monitoring</div>
+                </div>
+                <span class="act-status ok">READY</span>
+              </div>
+            </div>
+          </div>
+
+        </section>
+      </main>
     </div>
   </div>
 
-  <!-- Auxiliary Virtual Screen Light / Low-Light Flash Overlay -->
-  <div id="screenLightOverlay" class="screen-light-overlay"></div>
+  <!-- ===================================================================== -->
+  <!-- ADMIN VIEW (shown when the URL hash is #admin)                         -->
+  <!-- ===================================================================== -->
+  <div id="adminView" hidden>
 
-  <div class="app-shell" id="userView">
-    
-    <!-- Top Navigation Header -->
-    <header class="app-nav">
-      <div class="nav-left">
-        <a href="index.html" class="brand-mark">
-          <div class="brand-icon-box">⚡</div>
-          <span class="brand-title">FaceSense</span>
-        </a>
-        <div class="system-status-pill">
-          <span class="status-pulse-dot"></span>
-          <span>Biometric Engine v2.4</span>
-        </div>
+    <!-- Admin ticker -->
+    <div class="marquee-bar">
+      <div class="marquee-track">
+        ★ FACESENSE ADMINISTRATOR PORTAL ★ ENROLL BIOMETRIC IDENTITIES ★ ARCFACE EMBEDDINGS ★ FASNET ANTI-SPOOF ★ ACTIVE AUDIT ★ &nbsp;&nbsp;&nbsp;&nbsp;
+        ★ FACESENSE ADMINISTRATOR PORTAL ★ ENROLL BIOMETRIC IDENTITIES ★ ARCFACE EMBEDDINGS ★ FASNET ANTI-SPOOF ★ ACTIVE AUDIT ★
       </div>
+    </div>
 
-      <div class="nav-right">
-        <button class="neo-btn neo-btn-mint" id="exportLogBtn" title="Export audit and scan reports to Excel / CSV">
-          <i class="fa-solid fa-file-excel"></i>
-          <span>Export Logs</span>
-        </button>
-        <a href="/original/index.html" class="neo-btn neo-btn-secondary" title="Switch to original classic design (runs on same port & port 7000)">
-          <i class="fa-solid fa-clock-rotate-left"></i>
-          <span>Original Design</span>
-        </a>
-        <a href="admin.html" class="neo-btn neo-btn-admin">
-          <i class="fa-solid fa-shield-halved"></i>
-          <span>Admin Portal</span>
-          <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:0.75rem;"></i>
-        </a>
-      </div>
-    </header>
+    <div class="app-shell">
 
-    <!-- Main 2-Column Dashboard Grid -->
-    <main class="dashboard-grid">
-      
-      <!-- Left Column: Optical Sensor Viewport -->
-      <section class="neo-card">
-        <div class="card-header-neo">
-          <span class="sticker-tag sticker-tag-cyan">OPTICAL SENSOR // LIVE FEED</span>
-          <span class="sensor-pill-neo">60 FPS &bull; REAL-TIME</span>
-        </div>
-
-        <div class="camera-wrapper-neo" id="userVideoContainer">
-          <video id="webcamVideo" autoplay playsinline muted></video>
-          <div class="scan-overlay-neo" id="scanOverlay"></div>
-          
-          <div class="camera-corners-neo">
-            <div class="c-corner-neo tl"></div>
-            <div class="c-corner-neo tr"></div>
-            <div class="c-corner-neo bl"></div>
-            <div class="c-corner-neo br"></div>
+      <!-- Admin navigation -->
+      <header class="app-nav">
+        <div class="nav-left">
+          <a href="#" class="brand-mark">
+            <div class="brand-icon-box">🛡️</div>
+            <span class="brand-title">FaceSense Admin</span>
+          </a>
+          <div class="system-status-pill">
+            <span class="status-pulse-dot"></span>
+            <span>SUPERVISOR MODE</span>
           </div>
         </div>
 
-        <div class="viewport-actions-neo">
-          <button class="neo-btn neo-btn-primary" id="scanButton">
-            <i class="fa-solid fa-bolt"></i>
-            <span class="btn-text">Scan</span>
+        <div class="nav-right">
+          <!-- Back to the scanner view -->
+          <a href="#" class="neo-btn neo-btn-secondary">
+            <i class="fa-solid fa-arrow-left"></i>
+            <span>Back to Scanner</span>
+          </a>
+          <!-- Same export as the scanner view -->
+          <button class="neo-btn neo-btn-primary" id="adminExportLogBtn">
+            <i class="fa-solid fa-file-excel"></i>
+            <span>Export Logs</span>
+          </button>
+          <!-- Stops the webcam and ends this browser session (the server keeps running) -->
+          <button class="neo-btn neo-btn-danger" id="navExit">
+            <i class="fa-solid fa-power-off"></i>
+            <span>End Session</span>
           </button>
         </div>
-      </section>
+      </header>
 
-      <!-- Right Column: Verification Dossier & Profile -->
-      <section class="neo-card">
-        
-        <div class="identity-status-row">
-          <span class="sticker-tag sticker-tag-pink">VERIFICATION DOSSIER</span>
-          <div class="status-badge-neo" id="matchStatusBadge">Auto-Scanning...</div>
-        </div>
+      <main class="admin-grid-neo">
 
-        <!-- Subject Hero Section -->
-        <div class="subject-hero-neo">
-          <div class="avatar-neo" id="matchAvatar">?</div>
-          <div class="subject-text-group">
-            <span class="subject-sub-label">IDENTIFIED SUBJECT</span>
-            <h1 class="subject-title" id="matchName">Waiting...</h1>
+        <!-- Left column: enroll a new identity -->
+        <section class="neo-card">
+          <div class="card-header-neo">
+            <span class="sticker-tag sticker-tag-cyan">IDENTITY ENROLLMENT</span>
+            <span class="sensor-pill-neo">PORTAL 01</span>
           </div>
-        </div>
 
-        <!-- Confidence Progress Bar -->
-        <div class="confidence-block-neo">
-          <div class="confidence-header-neo">
-            <span><i class="fa-solid fa-gauge-high"></i> Confidence Score</span>
-            <span class="conf-value" id="confidenceScore">0%</span>
-          </div>
-          <div class="neo-progress-track">
-            <div class="neo-progress-bar" id="meterFill" style="width: 0%"></div>
-          </div>
-        </div>
+          <div class="enrollment-form-neo">
+            <!-- Name becomes the gallery folder name (spaces → underscores) -->
+            <div class="neo-input-group">
+              <label for="personName">Full Name / Identifier</label>
+              <input type="text" id="personName" class="neo-input" placeholder="e.g. Jane_Doe" autocomplete="off" />
+            </div>
 
-        <!-- Architectural Metrics Grid -->
-        <div class="metrics-grid-neo">
-          <div class="metric-cell-neo cell-yellow">
-            <span class="m-label-neo">Cosine Distance</span>
-            <span class="m-val-neo" id="distanceValue">&mdash;</span>
-          </div>
-          <div class="metric-cell-neo cell-mint">
-            <span class="m-label-neo">Inference Latency</span>
-            <span class="m-val-neo" id="latencyValue">&mdash;</span>
-          </div>
-          <div class="metric-cell-neo cell-cyan">
-            <span class="m-label-neo">Embedding Model</span>
-            <span class="m-val-neo">ArcFace ResNet</span>
-          </div>
-          <div class="metric-cell-neo cell-pink">
-            <span class="m-label-neo">Liveness Gate</span>
-            <span class="m-val-neo">FasNet v2 Dual</span>
-          </div>
-        </div>
+            <!-- Live preview of the frame that will be enrolled -->
+            <div class="neo-input-group">
+              <label>Optical Registration Preview</label>
+              <div class="admin-video-box-neo">
+                <video id="adminWebcamVideo" autoplay playsinline muted></video>
+              </div>
+            </div>
 
-        <!-- Micro Activity Log -->
-        <div class="micro-activity-section">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span class="micro-activity-header"><i class="fa-solid fa-list-check"></i> Recent Audit Log</span>
-            <button class="neo-btn" id="exportLogBtnMini" style="padding: 4px 10px; font-size: 0.75rem;" title="Download logs">
-              <i class="fa-solid fa-file-excel"></i> Export
+            <!-- Capture the current frame and POST it to /api/register -->
+            <button class="neo-btn neo-btn-primary enroll-btn" id="captureRegister">
+              <i class="fa-solid fa-camera"></i>
+              <span id="regBtnSpan">Capture &amp; Enroll Identity</span>
             </button>
           </div>
-          <div id="activityList" class="admin-activity-list-neo" style="max-height: 140px;">
-            <div class="activity-row-neo">
-              <span class="act-name">Autonomous Engine</span>
-              <span class="act-desc">System online &amp; monitoring</span>
-              <span class="act-status ok">READY</span>
+        </section>
+
+        <!-- Right column -->
+        <div class="admin-side-column">
+
+          <!-- Enrolled profiles from /api/profiles -->
+          <section class="neo-card compact">
+            <div class="card-header-neo">
+              <span class="sticker-tag">DATABASE RECORDS</span>
+              <span class="sensor-pill-neo" id="statProfilesBadge">0 PROFILES</span>
             </div>
-          </div>
+            <div>
+              <div class="profile-list-label">Active Gallery Enrollees:</div>
+              <div id="enrolledProfilesList" class="profile-list">
+                <span class="sensor-pill-neo">Loading database...</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Audit stream (same entries as the scanner's activity log) -->
+          <section class="neo-card compact">
+            <div class="card-header-neo">
+              <span class="sticker-tag sticker-tag-pink">SECURITY AUDIT STREAM</span>
+              <span class="sensor-pill-neo">REAL-TIME</span>
+            </div>
+            <div class="admin-activity-list-neo" id="adminActivityList">
+              <div class="activity-row-neo">
+                <div>
+                  <div class="act-name">Supervisor Session Started</div>
+                  <div class="act-desc">Admin management console active</div>
+                </div>
+                <span class="act-status ok">INIT</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Static description of the recognition stack -->
+          <section class="neo-card compact">
+            <div class="card-header-neo">
+              <span class="sticker-tag sticker-tag-cyan">SYSTEM DIAGNOSTICS</span>
+              <span class="sensor-pill-neo">OPTIMAL</span>
+            </div>
+            <div class="metrics-grid-neo">
+              <div class="metric-cell-neo cell-yellow">
+                <span class="m-label-neo">Embedding Model</span>
+                <span class="m-val-neo">ArcFace ResNet-100</span>
+              </div>
+              <div class="metric-cell-neo cell-mint">
+                <span class="m-label-neo">Detector Engine</span>
+                <span class="m-val-neo">MTCNN Cascaded</span>
+              </div>
+              <div class="metric-cell-neo cell-cyan">
+                <span class="m-label-neo">Anti-Spoof Architecture</span>
+                <span class="m-val-neo">FasNet</span>
+              </div>
+              <div class="metric-cell-neo cell-pink">
+                <span class="m-label-neo">Match Threshold</span>
+                <span class="m-val-neo">Cosine ≤ 0.58</span>
+              </div>
+            </div>
+          </section>
+
         </div>
-
-      </section>
-
-    </main>
-
+      </main>
+    </div>
   </div>
 
+  <!-- Shared toast element (text and visibility set by toast()) -->
   <div id="toast" class="toast"></div>
 
+  <!-- SheetJS: builds .xlsx files in the browser for log export -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-  <script src="script.js?v=lowlight_5s_v15"></script>
+
+  <!-- Application logic (module scripts run after the HTML is parsed) -->
+  <script type="module">
+    // ========================================================================
+    // 0. Face-tracking overlay (BlazeFace box drawn over the video)
+    // ========================================================================
+    // Continuous, Real-Time Biometric Face Tracking Overlay
+    // High-Frequency 30 FPS Local Tracking + 60 FPS Canvas Lerp Smoothing
+    // Features:
+    // 1. Continuous Presence: Persistent hold (2500ms) - box never flickers or disappears
+    // 2. Real-Time Tracking: High-frequency ~30 FPS detection moves synchronously as face moves
+    // 3. Occlusion Robust: minScore: 0.35 handles masks, glasses, and tilted heads without dropping
+    // 4. Zero Server Stutter: Real-time local detections take priority over stale delayed server boxes
+    // 5. Decoupled 60 FPS Rendering: Canvas drawing runs on RAF (<0.2ms), zero browser freezing
+    // 6. Aesthetic Neon Brackets: Cyber cyan #38e8ff, green #00f076 on verified, red #ff5e7e on spoof
+
+    // ── MediaPipe Tasks-Vision CDN Endpoints & Tracking Defaults ─────────────────
+    const MP_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+    const WASM_BASE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+    const MODEL_URL =
+      "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+
+    // Default tracker options (override per call: attachFaceBox(video, { color: ... }))
+    const DEFAULTS = {
+      color: "#38e8ff",   // box colour
+      lineWidth: 3,       // corner bracket thickness (CSS px)
+      padding: 0.14,      // grow the detected box by 14% per side so it frames the whole head
+      minScore: 0.35,     // low threshold so masks, glasses, and head turns are NEVER dropped
+      smoothing: 22,      // high responsiveness: snaps tightly and moves synchronously with the face
+      holdMs: 2500,       // persist continuously: never disappears while a face is present
+    };
+
+    // Attach a tracking overlay to a <video>. Returns a controller: setColor, setLabel, setServerBox, getBox, sync, destroy
+    async function attachFaceBox(video, options = {}) {
+      // Effective options (defaults merged with caller overrides)
+      const o = { ...DEFAULTS, ...options };
+
+      // ── Overlay canvas, laid exactly over the video (Reuse canvas to avoid DOM leaks) ──
+      const parent = video.parentElement || document.body;
+      if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
+
+      let canvas = parent.querySelector("canvas.facesense-face-overlay");
+      if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.className = "facesense-face-overlay";
+        Object.assign(canvas.style, {
+          position: "absolute",
+          pointerEvents: "none",
+          zIndex: "22"
+        });
+        parent.appendChild(canvas);
+      }
+      // 2D drawing context for the overlay
+      const ctx = canvas.getContext("2d");
+
+      // Device pixel ratio, displayed size, object-fit mode and mirroring of the video
+      let dpr = 1, cssW = 0, cssH = 0, fit = "fill", isMirrored = false;
+
+      // Match the canvas position, size, resolution and transform to the video element
+      function sync() {
+        if (!video) return;
+        dpr = window.devicePixelRatio || 1;
+        cssW = video.clientWidth || 640;
+        cssH = video.clientHeight || 480;
+        canvas.style.left = video.offsetLeft + "px";
+        canvas.style.top = video.offsetTop + "px";
+        canvas.style.width = cssW + "px";
+        canvas.style.height = cssH + "px";
+        canvas.width = Math.max(1, Math.round(cssW * dpr));
+        canvas.height = Math.max(1, Math.round(cssH * dpr));
+        const cs = getComputedStyle(video);
+        fit = cs.objectFit || "fill";
+        // If the video is mirrored with CSS (scaleX(-1)), mirror the overlay identically
+        canvas.style.transform = cs.transform === "none" ? "" : cs.transform;
+        canvas.style.transformOrigin = cs.transformOrigin;
+        isMirrored = Boolean(cs.transform && cs.transform !== "none" && cs.transform.startsWith("matrix(-"));
+      }
+      // Re-sync whenever the video or the window is resized
+      const ro = new ResizeObserver(sync);
+      ro.observe(video);
+      window.addEventListener("resize", sync);
+      sync();
+
+      // video pixels -> displayed pixels (handles object-fit and letterboxing)
+      function mapping() {
+        const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+        let sx, sy;
+        if (fit === "cover") sx = sy = Math.max(cssW / vw, cssH / vh);
+        else if (fit === "contain" || fit === "scale-down") sx = sy = Math.min(cssW / vw, cssH / vh);
+        else if (fit === "none") sx = sy = 1;
+        else { sx = cssW / vw; sy = cssH / vh; }
+        return { sx, sy, ox: (cssW - vw * sx) / 2, oy: (cssH - vh * sy) / 2 };
+      }
+
+      // ── Tracking state ────────────────────────────────────────────────────────
+      // tgt = latest detected box, cur = smoothed box being drawn, alpha = fade level (0-1), lastSeen = last detection time
+      let tgt = null, cur = null, alpha = 0, lastSeen = -1e9;
+      // Last time the in-browser detector found a face (server boxes are ignored while this is fresh)
+      let lastLocalDetect = -1e9;
+      // Animation timing, requestAnimationFrame id, and run flag
+      let prev = performance.now(), raf = 0, running = true;
+      // Optional name tag drawn above the box
+      let labelText = "", labelColor = "#ffffff";
+      // Timer for the next detection cycle
+      let detectTimer = null;
+      // MediaPipe detector, set once it finishes loading
+      let detector = null;
+      // Prevents overlapping detections
+      let isDetecting = false;
+
+      // Instant Native Hardware FaceDetector (if supported by Chromium)
+      let nativeDetector = null;
+      if (typeof window !== "undefined" && "FaceDetector" in window) {
+        try {
+          nativeDetector = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
+          console.log("[FaceBox] Native hardware FaceDetector initialized");
+        } catch (_) {}
+      }
+
+      // ── 60 FPS Canvas Renderer: Brackets, Soft Outline & Mirror-Safe Label Tag ─
+      // Draw one frame: faint outline, glowing corner brackets, optional label
+      function draw() {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cssW, cssH);
+        if (!cur || alpha < 0.01 || !video.videoWidth) return;
+
+        // Convert the box from video pixels to displayed pixels
+        const m = mapping();
+        const x = cur.x * m.sx + m.ox, y = cur.y * m.sy + m.oy;
+        const w = cur.w * m.sx, h = cur.h * m.sy;
+        const L = Math.min(w, h) * 0.22;   // bracket length
+        const r = Math.min(w, h) * 0.08;   // corner radius
+
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // 1) faint full outline
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.28;
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+
+        // 2) glowing corner brackets
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = o.color;
+        ctx.lineWidth = o.lineWidth;
+        ctx.shadowColor = o.color;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.moveTo(x, y + L);         ctx.lineTo(x, y + r);         ctx.arcTo(x, y, x + r, y, r);                 ctx.lineTo(x + L, y);          // top-left
+        ctx.moveTo(x + w - L, y);     ctx.lineTo(x + w - r, y);     ctx.arcTo(x + w, y, x + w, y + r, r);         ctx.lineTo(x + w, y + L);      // top-right
+        ctx.moveTo(x + w, y + h - L); ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r); ctx.lineTo(x + w - L, y + h);  // bottom-right
+        ctx.moveTo(x + L, y + h);     ctx.lineTo(x + r, y + h);     ctx.arcTo(x, y + h, x, y + h - r, r);         ctx.lineTo(x, y + h - L);      // bottom-left
+        ctx.stroke();
+        ctx.restore();
+
+        // 3) floating label tag (if set)
+        if (labelText) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.font = "bold 13px 'JetBrains Mono', monospace";
+          const textWidth = ctx.measureText(labelText).width;
+          const boxW = textWidth + 16;
+          const tagX = x + (w - boxW) / 2;
+          const tagY = Math.max(6, y - 26);
+
+          // Un-mirror the label so its text reads correctly on a mirrored video
+          if (isMirrored) {
+            const cx = tagX + boxW / 2;
+            ctx.translate(cx, 0);
+            ctx.scale(-1, 1);
+            ctx.translate(-cx, 0);
+          }
+
+          // Dark label background with a coloured outline
+          ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+          ctx.strokeStyle = o.color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(tagX, tagY, boxW, 22, 4);
+          } else {
+            ctx.rect(tagX, tagY, boxW, 22);
+          }
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = labelColor || "#ffffff";
+          ctx.fillText(labelText, tagX + 8, tagY + 15);
+          ctx.restore();
+        }
+      }
+
+      // ── 60 FPS Exponential Lerp Animation Loop ────────────────────────────────
+      // requestAnimationFrame callback: ease alpha and the box toward the target, then draw
+      function frame(now) {
+        if (!running) return;
+        raf = requestAnimationFrame(frame);
+        // Seconds since the last frame (capped to avoid jumps after tab switches)
+        const dt = Math.min(0.08, (now - prev) / 1000);
+        prev = now;
+
+        // Continuous presence: Box stays visible for holdMs (2500ms) after last detection
+        const seen = tgt && performance.now() - lastSeen < o.holdMs;
+        alpha += ((seen ? 1 : 0) - alpha) * (1 - Math.exp(-dt * (seen ? 16 : 3)));   // snappier fade-in, gentle fade-out
+        if (cur && tgt) {
+          const k = 1 - Math.exp(-dt * o.smoothing);                                 // snappy responsive lerp
+          cur.x += (tgt.x - cur.x) * k;
+          cur.y += (tgt.y - cur.y) * k;
+          cur.w += (tgt.w - cur.w) * k;
+          cur.h += (tgt.h - cur.h) * k;
+        }
+        draw();
+      }
+      raf = requestAnimationFrame(frame);
+
+      // ── Self-Regulating ~30 FPS Async Face Detection Cycle ────────────────────
+      // Detection loop (~30 FPS): native FaceDetector first, MediaPipe BlazeFace as the fallback
+      async function detectionCycle() {
+        if (!running) return;
+
+        // Nothing to detect right now: check again in 100 ms
+        if (document.hidden || !video || video.readyState < 2 || !video.videoWidth || video.paused) {
+          detectTimer = setTimeout(detectionCycle, 100);
+          return;
+        }
+
+        const t0 = performance.now();
+        let detected = false;
+
+        // 1. Instant Native Hardware Detector
+        if (nativeDetector && !isDetecting) {
+          isDetecting = true;
+          try {
+            const faces = await nativeDetector.detect(video);
+            if (faces && faces.length > 0) {
+              const b = faces[0].boundingBox;
+              const px = b.width * o.padding, py = b.height * o.padding;
+              tgt = { x: b.x - px, y: b.y - py, w: b.width + 2 * px, h: b.height + 2 * py };
+              lastSeen = performance.now();
+              lastLocalDetect = lastSeen;
+              if (!cur || alpha < 0.05) cur = { ...tgt };
+              detected = true;
+            }
+          } catch (_) {
+          } finally {
+            isDetecting = false;
+          }
+        }
+
+        // 2. High-Accuracy MediaPipe BlazeFace
+        if (!detected && detector && !isDetecting) {
+          isDetecting = true;
+          try {
+            const result = detector.detectForVideo(video, performance.now());
+            const dets = result?.detections || [];
+            // Pick the largest face above the minimum score
+            const best = dets
+              .filter((d) => (d.categories?.[0]?.score ?? 1) >= o.minScore)
+              .sort((a, b) =>
+                b.boundingBox.width * b.boundingBox.height - a.boundingBox.width * a.boundingBox.height)[0];
+
+            if (best) {
+              const b = best.boundingBox;
+              const px = b.width * o.padding, py = b.height * o.padding;
+              tgt = { x: b.originX - px, y: b.originY - py, w: b.width + 2 * px, h: b.height + 2 * py };
+              lastSeen = performance.now();
+              lastLocalDetect = lastSeen;
+              if (!cur || alpha < 0.05) cur = { ...tgt };
+              detected = true;
+            }
+          } catch (_) {
+          } finally {
+            isDetecting = false;
+          }
+        }
+
+        const duration = performance.now() - t0;
+        // Adaptive ~30 FPS loop: 33ms target interval with minimum 16ms browser yield
+        // Guarantees zero browser lag while delivering buttery-smooth 30 FPS face tracking
+        const cooldown = Math.max(16, Math.min(100, 33 - Math.round(duration)));
+        detectTimer = setTimeout(detectionCycle, cooldown);
+      }
+
+      // ── Non-Blocking Background MediaPipe BlazeFace Loader (GPU -> CPU) ───────
+      // Load MediaPipe in the background (GPU with a 2 s timeout, then CPU); detection starts either way
+      (async () => {
+        try {
+          const { FaceDetector, FilesetResolver } = await import(MP_URL);
+          const vision = await FilesetResolver.forVisionTasks(WASM_BASE);
+          const make = (delegate) =>
+            FaceDetector.createFromOptions(vision, {
+              baseOptions: { modelAssetPath: MODEL_URL, delegate },
+              runningMode: "VIDEO",
+              minDetectionConfidence: o.minScore,
+            });
+
+          // Quick timeout fallback for GPU delegate
+          const gpuAttempt = make("GPU");
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("GPU timeout")), 2000)
+          );
+
+          try {
+            detector = await Promise.race([gpuAttempt, timeoutPromise]);
+          } catch {
+            detector = await make("CPU");
+          }
+          console.log("[FaceBox] BlazeFace detector ready for real-time tracking");
+        } catch (err) {
+          console.warn("[FaceBox] MediaPipe notice (using server tracking):", err.message);
+        } finally {
+          detectTimer = setTimeout(detectionCycle, 50);
+        }
+      })();
+
+      // ── Public API ────────────────────────────────────────────────────────────
+      return {
+        // Change the bracket colour (cyan idle, green verified, red spoof)
+        setColor(c) { o.color = c; },
+        // Set, or clear with '', the label above the box
+        setLabel(text, color = "#ffffff") {
+          labelText = text || "";
+          labelColor = color;
+        },
+        // Use the server's box (normalized 0-1) when the local detector has no recent result
+        setServerBox(box) {
+          if (!box || !video || !video.videoWidth) return;
+          // If local real-time BlazeFace is tracking at 30 FPS, ignore delayed server box
+          // to prevent backward jumps/stutters
+          if (performance.now() - lastLocalDetect < 800) return;
+
+          const vw = video.videoWidth, vh = video.videoHeight;
+          const px = box.w * vw * o.padding, py = box.h * vh * o.padding;
+          tgt = {
+            x: box.x * vw - px,
+            y: box.y * vh - py,
+            w: box.w * vw + 2 * px,
+            h: box.h * vh + 2 * py
+          };
+          lastSeen = performance.now();
+          if (!cur || alpha < 0.05) cur = { ...tgt };
+        },
+        // Current smoothed box in video pixels, or null when not visible
+        getBox() {
+          return cur && alpha > 0.5 ? { x: cur.x, y: cur.y, w: cur.w, h: cur.h } : null;
+        },
+        // Re-measure on demand (e.g. after the video becomes visible)
+        sync,
+        // Stop the loops, remove the canvas and release the detector
+        destroy() {
+          running = false;
+          if (detectTimer) clearTimeout(detectTimer);
+          cancelAnimationFrame(raf);
+          ro.disconnect();
+          window.removeEventListener("resize", sync);
+          canvas.remove();
+          if (detector && detector.close) {
+            try { detector.close(); } catch (_) {}
+          }
+        },
+      };
+    }
+
+    // ========================================================================
+    // 1. DOM references
+    // ========================================================================
+    const $ = (id) => document.getElementById(id);              // short getElementById helper
+
+    const userView = $('userView');                             // scanner view wrapper
+    const adminView = $('adminView');                           // admin view wrapper
+    const video = $('webcamVideo');                             // scanner <video>
+    const adminVideo = $('adminWebcamVideo');                   // admin enrollment <video>
+    const userVideoContainer = $('userVideoContainer');         // camera frame (gets .scanning class)
+    const scanBtn = $('scanButton');                            // manual Scan button
+    const scanBtnText = scanBtn.querySelector('.btn-text');     // Scan button label
+
+    const matchNameEl = $('matchName');                         // identified-name heading
+    const matchAvatarEl = $('matchAvatar');                     // initials avatar
+    const matchStatusBadge = $('matchStatusBadge');             // status badge
+    const confScoreEl = $('confidenceScore');                   // confidence %
+    const meterFill = $('meterFill');                           // confidence bar fill
+    const distValEl = $('distanceValue');                       // cosine distance tile
+    const latValEl = $('latencyValue');                         // latency tile
+
+    const personNameInput = $('personName');                    // admin name field
+    const captureBtn = $('captureRegister');                    // admin enroll button
+    const regBtnSpan = $('regBtnSpan');                         // enroll button label
+    const statProfilesBadge = $('statProfilesBadge');           // "N PROFILES" pill
+    const enrolledProfilesList = $('enrolledProfilesList');     // profile chip container
+    const navExit = $('navExit');                               // End Session button
+    const toastEl = $('toast');                                 // toast element
+    const screenLightOverlay = $('screenLightOverlay');         // white ring-light overlay
+    const activityLists = [$('activityList'), $('adminActivityList')]; // both log lists
+
+    // ========================================================================
+    // 2. Application state
+    // ========================================================================
+    let currentStream = null;          // active MediaStream from the webcam
+    let camReady = false;              // true once the video has frames
+    let isCameraStarting = false;      // guards against parallel getUserMedia calls
+    let sessionEnded = false;          // set by End Session; stops all loops
+
+    let faceTracker = null;            // attachFaceBox() controller (null until loaded)
+    let trackerInitInProgress = false; // guards against double-loading the tracker
+
+    let liveScanTimeout = null;        // timer id of the next auto-scan
+    let liveScanBusy = false;          // true while an auto-scan request is in flight
+    let manualScanActive = false;      // true while the Scan button flow runs
+
+    let lastLoggedName = null;         // last name written to the activity log
+    let lastLoggedTime = 0;            // when it was written (ms)
+    let consecutiveSpoofCount = 0;     // spoof frames in a row (alarm needs 2)
+
+    let lastConfirmedName = null;      // last verified identity (for the 4 s hold)
+    let lastFaceSeenTimestamp = 0;     // last time any face was seen (ms)
+
+    let extremeLowLightActive = false; // true during the 5 s white-screen scan
+    let screenLightActive = false;     // true while the white overlay is shown
+
+    let cachedProfiles = [];           // enrolled names from /api/profiles
+
+    // Scan history persists in localStorage so exports survive page reloads
+    const HISTORY_KEY = 'facesense_scan_history';               // storage key
+    let scanHistory = [];                                        // in-memory copy
+    try {
+      scanHistory = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); // load saved history
+    } catch (_) {
+      scanHistory = [];                                          // corrupt storage → start fresh
+    }
+
+    // Append one record and save the most recent 500
+    function persistScan(item) {
+      scanHistory.push(item);                                    // add to memory
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(scanHistory.slice(-500))); // save (capped)
+      } catch (_) { /* storage full or disabled — ignore */ }
+    }
+
+    // Build a history record stamped with the current date and time
+    function historyRecord(type, name, accuracy = 'N/A', distance = 'N/A', latency = 'N/A') {
+      const now = new Date();                                    // single timestamp for both fields
+      return { date: now.toLocaleDateString(), time: now.toLocaleTimeString(), type, name, accuracy, distance, latency };
+    }
+
+    // ========================================================================
+    // 3. Small UI helpers
+    // ========================================================================
+
+    // Show a toast message for 3.5 s (red when isError)
+    function toast(message, isError = false) {
+      const variant = isError ? ' error' : '';                   // colour variant class
+      toastEl.textContent = message;                             // set text
+      toastEl.className = 'toast visible' + variant;             // slide in
+      clearTimeout(toast.timer);                                 // restart the hide timer
+      toast.timer = setTimeout(() => { toastEl.className = 'toast' + variant; }, 3500); // slide out
+    }
+
+    // Add a row to both activity lists (scanner + admin). Uses textContent so names can't inject HTML.
+    function addActivity(name, detail, tag) {
+      const time = new Date().toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }); // HH:MM
+      for (const list of activityLists) {
+        const row = document.createElement('div');              // row container
+        row.className = 'activity-row-neo';
+        const info = document.createElement('div');             // left text block
+        const title = document.createElement('div');            // bold name line
+        title.className = 'act-name';
+        title.textContent = name;
+        const desc = document.createElement('div');             // detail + time line
+        desc.className = 'act-desc';
+        desc.textContent = `${detail} • ${time}`;
+        info.append(title, desc);
+        const badge = document.createElement('span');           // status tag on the right
+        badge.className = 'act-status ' + (tag === 'WARN' ? 'warn' : 'ok');
+        badge.textContent = tag;
+        row.append(info, badge);
+        list.prepend(row);                                       // newest first
+      }
+    }
+
+    // Set badge text and state class (success-state / error-state / warning-state / '')
+    function setBadge(text, state = '') {
+      matchStatusBadge.textContent = text;
+      matchStatusBadge.className = 'status-badge-neo' + (state ? ' ' + state : '');
+    }
+
+    // Set avatar text and optional colours ('' restores the stylesheet default)
+    function setAvatar(text, bg = '', color = '') {
+      matchAvatarEl.textContent = text;
+      matchAvatarEl.style.background = bg;
+      matchAvatarEl.style.color = color;
+    }
+
+    // Set confidence bar width (0–100) and colour
+    function setMeter(percent, color) {
+      meterFill.style.width = `${percent}%`;
+      meterFill.style.background = color;
+    }
+
+    // "jane doe" → "JD"
+    const initials = (name) => name.split(' ').map((p) => p[0] || '').join('').substring(0, 2).toUpperCase();
+
+    // Gallery folder names use underscores; show them with spaces
+    const prettyName = (name) => (name || 'Unknown').replace(/_/g, ' ');
+
+    // POST JSON to an API endpoint and return the parsed reply
+    async function postJson(url, body, signal) {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,                                                  // optional AbortController signal
+      });
+      return resp.json();
+    }
+
+    // Ask the server to max out or restore the laptop backlight (errors ignored)
+    function setBrightness(action) {
+      return postJson('/api/brightness', { action }).catch(() => {});
+    }
+
+    // ========================================================================
+    // 4. View switching (#admin ↔ scanner)
+    // ========================================================================
+    const isAdminView = () => location.hash === '#admin';       // admin view is selected by the hash
+
+    function showView() {
+      const admin = isAdminView();
+      userView.hidden = admin;                                   // hide scanner in admin mode
+      adminView.hidden = !admin;                                 // hide admin in scanner mode
+      document.title = admin ? 'FaceSense — Admin Portal' : 'FaceSense — Autonomous Biometric Intelligence';
+      if (admin) {
+        adminVideo.play().catch(() => {});                       // resume enrollment preview
+        loadDatabaseProfiles();                                  // refresh the profile list
+      } else {
+        video.play().catch(() => {});                            // resume scanner video
+        if (faceTracker) faceTracker.sync();                     // re-measure overlay after un-hiding
+      }
+    }
+    window.addEventListener('hashchange', showView);             // react to nav links / back button
+
+    // ========================================================================
+    // 5. Face tracker and result rendering
+    // ========================================================================
+
+    // Load the BlazeFace overlay once; failure is non-fatal (server boxes still work)
+    async function initFaceTracker() {
+      if (faceTracker || trackerInitInProgress) return;          // already loaded / loading
+      trackerInitInProgress = true;
+      try {
+        faceTracker = await attachFaceBox(video);                // attach canvas over the scanner video
+      } catch (err) {
+        console.warn('[FaceSense] Face tracker unavailable:', err);
+      } finally {
+        trackerInitInProgress = false;
+      }
+    }
+
+    // Show a verified identity (green state)
+    function renderVerified(data) {
+      const displayName = prettyName(data.person_name);          // "Jane_Doe" → "Jane Doe"
+      const isMasked = !!data.masked;                            // server reports mask detection
+      matchNameEl.textContent = displayName;
+      distValEl.textContent = String(data.distance ?? '—');
+      confScoreEl.textContent = `${data.confidence ?? 0}%`;
+      latValEl.textContent = `${data.latency ?? 0}s`;
+      setMeter(data.confidence ?? 0, '#00f076');                 // green bar
+      setBadge(isMasked ? '★ IDENTITY VERIFIED (MASK)' : '★ IDENTITY VERIFIED', 'success-state');
+      setAvatar(initials(displayName), '#00f076', '#000000');
+      if (faceTracker) {
+        faceTracker.setColor('#00f076');                         // green brackets
+        faceTracker.setLabel(`${displayName}${isMasked ? ' [MASK]' : ''} (${data.confidence}%)`, '#10b981');
+      }
+      lastConfirmedName = data.person_name;                      // start the 4 s identity hold
+      lastFaceSeenTimestamp = Date.now();
+      return { displayName, isMasked };
+    }
+
+    // Show a confirmed spoof attack (red state)
+    function renderSpoof(data) {
+      lastConfirmedName = null;                                  // never hold an identity through a spoof
+      matchNameEl.textContent = 'Spoof Attack';
+      confScoreEl.textContent = '0%';
+      latValEl.textContent = `${data.latency ?? 0}s`;
+      distValEl.textContent = '—';
+      setMeter(0, '#ef4444');
+      setBadge('🚨 SPOOF DETECTED', 'error-state');
+      setAvatar('✖', '#ef4444', '#ffffff');
+      if (faceTracker) {
+        faceTracker.setColor('#ef4444');                         // red brackets
+        faceTracker.setLabel('SPOOF ATTACK DETECTED', '#ef4444');
+      }
+    }
+
+    // Show an unknown face or a quality/liveness rejection
+    function renderRejected(data, qualityPrefix = '') {
+      matchNameEl.textContent = 'Unknown';
+      distValEl.textContent = data.distance ? String(data.distance) : '—';
+      confScoreEl.textContent = '0%';
+      latValEl.textContent = `${data.latency ?? 0}s`;
+      setMeter(0, '#ffffff');
+      setAvatar('?');
+      if (faceTracker) faceTracker.setLabel('');                 // drop any stale name label
+      const code = data.reason_code;                             // server's rejection reason
+      if (code === 'LIVENESS_RETRY') setBadge('⚡ HOLD STILL...', 'warning-state');
+      else if (code === 'OCCLUSION' || code === 'AMBIGUOUS_OCCLUSION') setBadge('⚠️ TARGET OCCLUDED', 'warning-state');
+      else if (code) setBadge(qualityPrefix + code.replace(/_/g, ' '), 'warning-state'); // e.g. "BLUR", "TOO FAR"
+      else setBadge('❓ UNKNOWN SUBJECT', 'error-state');         // no reason → simply not in gallery
+    }
+
+    // Apply an auto-scan result, with the 4-second hold so the name doesn't flicker
+    function applyMatchStatus(data, isLive = false) {
+      if (data.matched) { renderVerified(data); return; }        // match always wins
+      if (extremeLowLightActive) return;                         // low-light flow owns the UI right now
+      const now = Date.now();
+      if (data.reason_code === 'SPOOF_DETECTED') { renderSpoof(data); return; }
+      // Keep showing the verified name across brief blur / retries for up to 4 s
+      if (isLive && lastConfirmedName && now - lastFaceSeenTimestamp < 4000) {
+        if (data.box) lastFaceSeenTimestamp = now;               // face still present → extend the hold
+        return;
+      }
+      lastConfirmedName = null;                                  // hold expired
+      if (data.box) lastFaceSeenTimestamp = now;
+      renderRejected(data);
+    }
+
+    // Return to "Auto-Scanning..." after no face has been seen for a while
+    function resetMatchStatusToIdle() {
+      if (measureWebcamBrightness() < 42) return;                // too dark to judge — keep current state
+      if (lastConfirmedName && Date.now() - lastFaceSeenTimestamp < 6000) return; // still inside the hold
+      setBadge('👀 Auto-Scanning...');
+      matchNameEl.textContent = 'Waiting...';
+      confScoreEl.textContent = '0%';
+      distValEl.textContent = '—';
+      setMeter(0, '#00f076');
+      setAvatar('?');
+      if (faceTracker) {
+        faceTracker.setColor('#38e8ff');                         // back to idle cyan
+        faceTracker.setLabel('');
+      }
+      lastConfirmedName = null;
+    }
+
+    // ========================================================================
+    // 6. Continuous auto-scan loop (POST /api/scan every ~0.8–1.5 s)
+    // ========================================================================
+    async function liveScanLoop() {
+      clearTimeout(liveScanTimeout);                             // only one pending timer at a time
+      if (sessionEnded) return;                                  // stopped by End Session
+      if (document.hidden || isAdminView()) {                    // tab hidden or admin view → idle
+        liveScanTimeout = setTimeout(liveScanLoop, 1500);
+        return;
+      }
+      if (!camReady || manualScanActive) {                       // camera not ready or manual scan running
+        if (!manualScanActive) liveScanTimeout = setTimeout(liveScanLoop, 800); // runScan restarts us itself
+        return;
+      }
+      if (liveScanBusy) {                                        // previous request still running
+        liveScanTimeout = setTimeout(liveScanLoop, 500);
+        return;
+      }
+      const imageData = captureFrame();                          // small JPEG of the current frame
+      if (!imageData) {
+        liveScanTimeout = setTimeout(liveScanLoop, 400);         // video not ready yet
+        return;
+      }
+
+      liveScanBusy = true;
+      let data = null;
+      try {
+        data = await postJson('/api/scan', { image: imageData }); // run the server pipeline
+        if (data && data.box) {                                  // a face was found
+          if (faceTracker) faceTracker.setServerBox(data.box);   // fallback box if BlazeFace lost it
+          const now = Date.now();
+          if (data.reason_code === 'SPOOF_DETECTED') {
+            consecutiveSpoofCount++;                             // require 2 frames in a row
+            if (consecutiveSpoofCount >= 2) {
+              applyMatchStatus(data, true);                      // raise the red alarm
+              if (now - lastLoggedTime > 4000) {                 // rate-limit log entries
+                lastLoggedTime = now;
+                addActivity('Security Alert', 'Spoof presentation attack rejected', 'WARN');
+              }
+            }
+          } else {
+            consecutiveSpoofCount = 0;                           // streak broken
+            if (data.matched && screenLightActive) deactivateScreenLight(); // matched → turn off flash
+            applyMatchStatus(data, true);
+            // Log a verification when the name changes, or every 5 s for the same person
+            if (data.person_name !== lastLoggedName || now - lastLoggedTime > 5000) {
+              lastLoggedName = data.person_name;
+              lastLoggedTime = now;
+              if (data.matched) {
+                addActivity(prettyName(data.person_name), 'live verified', 'OK');
+                persistScan(historyRecord('Verification', data.person_name, `${data.confidence}%`, data.distance || 0, `${data.latency}s`));
+              }
+            }
+          }
+        } else {
+          lastLoggedName = null;                                 // no face → next sighting logs again
+          if (measureWebcamBrightness() >= 40 && Date.now() - lastFaceSeenTimestamp > 5000) {
+            resetMatchStatusToIdle();                            // nobody there for 5 s
+          }
+        }
+      } catch (e) {
+        console.warn('Live scan error:', e);                     // server busy / offline — keep looping
+      } finally {
+        liveScanBusy = false;
+        liveScanTimeout = setTimeout(liveScanLoop, data && data.matched ? 1500 : 800); // slower once verified
+      }
+    }
+
+    // ========================================================================
+    // 7. Webcam lifecycle and frame capture
+    // ========================================================================
+    async function initCamera() {
+      if (sessionEnded) return;                                  // never restart after End Session
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        toast('Camera API not available.', true);
+        return;
+      }
+      if (isCameraStarting) return;                              // request already pending
+      if (currentStream && currentStream.active && camReady) return; // already running
+      isCameraStarting = true;
+      try {
+        currentStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, // front camera, VGA
+          audio: false,
+        });
+        video.srcObject = currentStream;                         // scanner preview
+        adminVideo.srcObject = currentStream;                    // admin preview shares the same stream
+        let onReadyFired = false;
+        const onReady = () => {
+          if (onReadyFired) return;                              // run once
+          onReadyFired = true;
+          isCameraStarting = false;
+          video.play().catch(() => {});                          // some browsers need an explicit play()
+          if (isAdminView()) adminVideo.play().catch(() => {});
+          camReady = true;
+          initFaceTracker();                                     // start the overlay
+          liveScanLoop();                                        // start auto-scanning
+        };
+        if (video.readyState >= 2) onReady();                    // metadata already loaded
+        else video.onloadedmetadata = onReady;                   // otherwise wait for it
+      } catch (err) {
+        isCameraStarting = false;                                // allow the watchdog to retry
+        console.error('Camera error:', err);
+        toast('Camera error: ' + err.message, true);
+        addActivity('Camera Error', err.message, 'WARN');
+      }
+    }
+
+    // Release the webcam (turns the camera light off)
+    function stopCamera() {
+      if (!currentStream) return;
+      currentStream.getTracks().forEach((track) => track.stop()); // stop hardware
+      currentStream = null;
+      video.srcObject = null;
+      adminVideo.srcObject = null;
+      camReady = false;
+      clearTimeout(liveScanTimeout);                             // stop auto-scan
+    }
+
+    // Reused canvas for scan frames (avoids allocating one per request)
+    const offscreenCanvas = document.createElement('canvas');
+    const offscreenCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true, alpha: false });
+
+    // Scanner frame: downscaled to ≤480 px wide, JPEG quality 0.65 (small and fast to upload)
+    function captureFrame() {
+      if (!camReady || !video.videoWidth) return null;           // no frames yet
+      const scale = Math.min(1.0, 480 / video.videoWidth);       // never upscale
+      const w = Math.round(video.videoWidth * scale);
+      const h = Math.round(video.videoHeight * scale);
+      if (offscreenCanvas.width !== w || offscreenCanvas.height !== h) {
+        offscreenCanvas.width = w;                               // resize only when needed
+        offscreenCanvas.height = h;
+      }
+      offscreenCtx.drawImage(video, 0, 0, w, h);                 // copy the current frame
+      return offscreenCanvas.toDataURL('image/jpeg', 0.65);      // base64 data URL
+    }
+
+    // Enrollment frame: full resolution, JPEG quality 0.95 (best gallery image)
+    function captureAdminFrame() {
+      if (adminVideo.readyState < 2) return null;                // preview not ready
+      const cvs = document.createElement('canvas');
+      cvs.width = adminVideo.videoWidth || 640;
+      cvs.height = adminVideo.videoHeight || 480;
+      cvs.getContext('2d').drawImage(adminVideo, 0, 0, cvs.width, cvs.height);
+      return cvs.toDataURL('image/jpeg', 0.95);
+    }
+
+    // ========================================================================
+    // 8. Server health polling and camera watchdog
+    // ========================================================================
+    let isServerOffline = false;                                 // remembers whether we warned already
+
+    async function loadStatus() {
+      try {
+        const resp = await fetch('/api/status', { cache: 'no-store' }); // lightweight health check
+        if (!resp.ok) throw new Error('Server response error');
+        if (isServerOffline) {                                   // recovered after an outage
+          isServerOffline = false;
+          toast('Backend reconnected');
+        }
+      } catch (_) {
+        if (!isServerOffline) {                                  // warn once per outage
+          isServerOffline = true;
+          console.warn('[FaceSense] Backend unreachable, retrying silently...');
+        }
+      }
+    }
+    setInterval(loadStatus, 3000);                               // check every 3 s
+
+    // Every 8 s, restart the camera if its stream died (e.g. device unplugged)
+    setInterval(() => {
+      if (document.hidden || sessionEnded) return;               // don't poll in background tabs
+      const live = currentStream && currentStream.active &&
+        currentStream.getVideoTracks().some((t) => t.readyState === 'live');
+      if (!isCameraStarting && !live) initCamera();
+    }, 8000);
+
+    // Release the camera when the tab closes or navigates away
+    window.addEventListener('beforeunload', stopCamera);
+    window.addEventListener('pagehide', stopCamera);
+
+    // ========================================================================
+    // 9. Low-light mode: 5-second white-screen "ring light" scan
+    // ========================================================================
+
+    // Tiny 16×16 canvas for fast average-brightness sampling
+    const lightSampleCanvas = document.createElement('canvas');
+    lightSampleCanvas.width = 16;
+    lightSampleCanvas.height = 16;
+    const lightSampleCtx = lightSampleCanvas.getContext('2d', { willReadFrequently: true });
+
+    // Average luminance (0–255) of the current frame; 128 if unavailable
+    function measureWebcamBrightness() {
+      if (!video || video.readyState < 2 || !video.videoWidth) return 128;
+      try {
+        lightSampleCtx.drawImage(video, 0, 0, 16, 16);           // downsample the frame
+        const px = lightSampleCtx.getImageData(0, 0, 16, 16).data; // RGBA bytes
+        let sum = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          sum += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]; // Rec.601 luma
+        }
+        return sum / 256;                                        // 16×16 = 256 pixels
+      } catch (_) {
+        return 128;
+      }
+    }
+
+    async function triggerExtremeLowLightScan() {
+      if (extremeLowLightActive) return;                         // already running
+      extremeLowLightActive = true;
+      screenLightActive = true;
+      clearTimeout(liveScanTimeout);                             // pause auto-scan during the flash
+      const DURATION_MS = 5000;                                  // hard 5 s budget
+      const scanStart = Date.now();
+      try {
+        document.body.classList.add('screen-light-active');      // 1. screen turns white
+        await setBrightness('max');                              // 2. backlight to 100% (Windows)
+        await new Promise((r) => setTimeout(r, 200));            // let the camera adjust exposure
+
+        // 3. Scan repeatedly until matched or out of time
+        let matchResult = null;
+        while (Date.now() - scanStart < DURATION_MS && screenLightActive) {
+          const remaining = DURATION_MS - (Date.now() - scanStart);
+          const frameData = captureFrame();
+          if (frameData) {
+            const controller = new AbortController();            // cancel the request at the deadline
+            const abortTimer = setTimeout(() => controller.abort(), remaining);
+            try {
+              const data = await postJson('/api/scan', { image: frameData, low_light: true }, controller.signal);
+              if (data && data.matched && data.person_name && data.person_name !== 'Unknown') {
+                matchResult = data;                              // recognized → stop early
+                break;
+              }
+            } catch (err) {
+              if (err.name !== 'AbortError') console.warn('Low-light frame error:', err);
+            } finally {
+              clearTimeout(abortTimer);
+            }
+          }
+          const waitMs = Math.min(200, Math.max(0, DURATION_MS - (Date.now() - scanStart)));
+          if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs)); // short gap between frames
+        }
+
+        await setBrightness('restore');                          // 4. original backlight
+        document.body.classList.remove('screen-light-active');   // 5. hide the white screen
+        screenLightActive = false;
+
+        // 6. Show the outcome
+        if (matchResult) {
+          const { displayName } = renderVerified(matchResult);
+          addActivity(displayName, 'Illumination verified', 'OK');
+          persistScan(historyRecord('Verification', matchResult.person_name, `${matchResult.confidence}%`, matchResult.distance ?? 0, `${matchResult.latency}s`));
+          toast(`Identity Verified: ${displayName}`);
+        } else {
+          const elapsed = ((Date.now() - scanStart) / 1000).toFixed(1); // actual time spent
+          matchNameEl.textContent = "Couldn't Recognize Face";
+          setBadge("Couldn't Recognize Face", 'error-state');
+          confScoreEl.textContent = '0%';
+          setMeter(0, '#ff4d4d');
+          setAvatar('✕', '#ff4d4d', '#ffffff');
+          distValEl.textContent = '—';
+          latValEl.textContent = `${elapsed}s`;
+          lastConfirmedName = null;
+          lastFaceSeenTimestamp = Date.now();
+          addActivity('Illumination Scan', `Couldn't recognize face (${elapsed}s elapsed)`, 'WARN');
+          toast("Couldn't recognize face", true);
+        }
+      } catch (err) {
+        console.error('Error during low-light scan:', err);
+      } finally {
+        // Always clean up, even on errors
+        document.body.classList.remove('screen-light-active');
+        screenLightActive = false;
+        extremeLowLightActive = false;
+        setBrightness('restore');
+        liveScanTimeout = setTimeout(liveScanLoop, 1500);        // resume auto-scan
+      }
+    }
+
+    // Turn the white screen off early and restore brightness
+    async function deactivateScreenLight() {
+      screenLightActive = false;                                 // also ends the scan loop above
+      extremeLowLightActive = false;
+      document.body.classList.remove('screen-light-active');
+      await setBrightness('restore');
+    }
+    screenLightOverlay.addEventListener('click', deactivateScreenLight); // click the white screen to dismiss
+    window.addEventListener('keydown', (e) => {                  // or press Escape
+      if (e.key === 'Escape' && screenLightActive) deactivateScreenLight();
+    });
+
+    // ========================================================================
+    // 10. Manual scan (Scan button)
+    // ========================================================================
+    async function runScan() {
+      manualScanActive = true;                                   // pause the auto-scan loop
+      clearTimeout(liveScanTimeout);
+
+      // Safety net: re-enable the button even if something hangs
+      const btnSafetyWatchdog = setTimeout(() => {
+        scanBtn.disabled = false;
+        scanBtnText.textContent = 'Scan';
+        userVideoContainer.classList.remove('scanning');
+        manualScanActive = false;
+      }, 7500);
+
+      try {
+        scanBtn.disabled = true;
+        scanBtnText.textContent = 'Scanning...';
+        userVideoContainer.classList.add('scanning');
+
+        // Dark room (< 95 average brightness) → use the white-screen scan instead
+        const currentBrightness = measureWebcamBrightness();
+        if (currentBrightness < 95 && !extremeLowLightActive) {
+          await triggerExtremeLowLightScan();
+          return;
+        }
+
+        const imageData = captureFrame();
+        if (!imageData) {
+          toast('Camera not available — check permissions', true);
+          return;
+        }
+
+        const data = await postJson('/api/scan', { image: imageData }); // single scan
+
+        if (data.matched) {
+          const { displayName, isMasked } = renderVerified(data);
+          addActivity(displayName, isMasked ? 'mask verified' : 'identity verified', 'OK');
+          toast(`Verified${isMasked ? ' (Mask Detected)' : ''}: ${displayName} (${data.confidence}%)`);
+          persistScan(historyRecord('Verification', data.person_name, `${data.confidence ?? 0}%`, data.distance ?? 0, `${data.latency ?? 0}s`));
+        } else {
+          // Failed in dim light (dark face crop or dim room) → retry with the white screen
+          const faceTooDark = data.quality && typeof data.quality.brightness === 'number' && data.quality.brightness < 85;
+          if (data.reason_code !== 'SPOOF_DETECTED' && (data.reason_code === 'ILLUMINATION_LOW' || faceTooDark || currentBrightness < 120)) {
+            await triggerExtremeLowLightScan();
+            return;
+          }
+
+          if (data.reason_code === 'SPOOF_DETECTED') {
+            renderSpoof(data);                                   // manual scan alarms on a single frame
+            toast('⚠️ Spoof Attack Detected! Presentation attack rejected.', true);
+            addActivity('Security Alert', 'Spoof presentation attack rejected', 'WARN');
+          } else {
+            renderRejected(data, 'Quality: ');
+            setMeter(0, '#ef4444');                              // red bar for manual failures
+            if (data.reason_code === 'LIVENESS_RETRY') {
+              toast('Liveness check ambiguous. Please hold still and scan again.', true);
+            } else if (data.reason_code && data.reason_code !== 'OCCLUSION' && data.reason_code !== 'AMBIGUOUS_OCCLUSION') {
+              addActivity('Quality Gate', data.message || 'Bad quality', 'WARN');
+            } else if (!data.reason_code) {
+              addActivity('Unknown', data.message || 'no match found', 'OK');
+              toast(data.message || 'No match found', true);
+            }
+          }
+        }
+        loadStatus();                                            // refresh health indicator
+      } catch (err) {
+        console.warn('[FaceSense] Scan request notice:', err);
+        toast('Scan request busy or timed out — continuing auto-scan');
+        addActivity('Scan Notice', err.message || 'request timed out', 'WARN');
+      } finally {
+        clearTimeout(btnSafetyWatchdog);
+        scanBtn.disabled = false;
+        scanBtnText.textContent = 'Scan';
+        userVideoContainer.classList.remove('scanning');
+        manualScanActive = false;
+        liveScanTimeout = setTimeout(liveScanLoop, 1500);        // resume auto-scan
+      }
+    }
+    scanBtn.addEventListener('click', runScan);
+
+    // ========================================================================
+    // 11. Admin: enrolled profiles and enrollment
+    // ========================================================================
+
+    // Fetch enrolled names and render them as chips
+    async function loadDatabaseProfiles() {
+      try {
+        const data = await (await fetch('/api/profiles')).json();
+        cachedProfiles = data.profiles || [];
+        statProfilesBadge.textContent = `${cachedProfiles.length} PROFILES`;
+        enrolledProfilesList.replaceChildren();                  // clear old chips
+        if (cachedProfiles.length === 0) {
+          const empty = document.createElement('span');
+          empty.className = 'sensor-pill-neo';
+          empty.textContent = 'No profiles found in database';
+          enrolledProfilesList.append(empty);
+        }
+        for (const p of cachedProfiles) {
+          const chip = document.createElement('span');
+          chip.className = 'sensor-pill-neo profile-chip';
+          chip.textContent = prettyName(p);
+          enrolledProfilesList.append(chip);
+        }
+      } catch (_) {
+        statProfilesBadge.textContent = 'ERROR';                 // server unreachable
+      }
+    }
+
+    // Capture the admin preview frame and enroll it under the typed name
+    captureBtn.addEventListener('click', async () => {
+      const name = personNameInput.value.trim().replace(/\s+/g, '_'); // folder-safe name
+      if (!name) {
+        personNameInput.focus();
+        toast('Please enter a full name or identifier', true);
+        return;
+      }
+      const img = captureAdminFrame();
+      if (!img) {
+        toast('Webcam not ready yet', true);
+        return;
+      }
+      captureBtn.disabled = true;                                // prevent double submits
+      regBtnSpan.textContent = 'Processing Biometrics...';
+      try {
+        const data = await postJson('/api/register', { name, group: 'Unassigned', image: img });
+        if (data.ok) {
+          const displayName = prettyName(data.name);
+          toast(`★ Registered: ${displayName}!`);
+          addActivity(displayName, 'New enrollment', 'NEW');
+          persistScan(historyRecord('Enrollment', data.name));
+          personNameInput.value = '';
+          loadDatabaseProfiles();                                // show the new chip
+        } else {
+          toast(data.message || 'Registration failed', true);   // e.g. face already registered
+          addActivity('Enrollment Failed', data.message || 'Rejected', 'WARN');
+          persistScan(historyRecord('Enrollment Failed', name));
+        }
+      } catch (err) {
+        toast('Network/Server error: ' + err.message, true);
+        addActivity('Network Error', err.message, 'WARN');
+      } finally {
+        captureBtn.disabled = false;
+        regBtnSpan.textContent = 'Capture & Enroll Identity';
+      }
+    });
+
+    // End Session: stop the camera and replace the page with a notice (server keeps running)
+    navExit.addEventListener('click', () => {
+      if (!confirm('Disconnect the camera and end this session?')) return;
+      stopCamera();
+      sessionEnded = true;                                       // stops the watchdog and loops
+      document.body.innerHTML = `
+        <div class="session-ended">
+          <h1>Session Ended</h1>
+          <p>Webcam disconnected. The server is still running on port 3000.</p>
+          <p style="color:#64748b;">To stop the server, press Ctrl+C in its terminal.</p>
+          <button class="neo-btn neo-btn-primary" onclick="location.reload()">Re-open FaceSense</button>
+        </div>`;
+    });
+
+    // ========================================================================
+    // 12. Log export (Excel via SheetJS, CSV fallback)
+    // ========================================================================
+    function triggerExport() {
+      const now = new Date();
+      const reportDate = now.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      const reportTime = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+      const fileName = `FaceSense_Report_${now.toISOString().slice(0, 10)}.xlsx`;
+
+      // With no history yet, export a single snapshot row instead of an empty file
+      const records = scanHistory.length > 0 ? scanHistory : [{
+        date: reportDate, time: reportTime, type: 'System Snapshot',
+        name: `${cachedProfiles.length} enrolled profiles`, accuracy: 'N/A', distance: 'N/A', latency: 'N/A',
+      }];
+
+      // One row per record, shared by both export formats
+      const headers = ['#', 'Date', 'Time', 'Event Type', 'Subject Name', 'Confidence', 'Distance', 'Latency'];
+      const rows = records.map((r, i) => [
+        i + 1, r.date || reportDate, r.time || reportTime, r.type || 'Verification',
+        r.name || 'Unknown', r.accuracy || 'N/A', r.distance ?? 'N/A', r.latency || 'N/A',
+      ]);
+
+      if (typeof XLSX !== 'undefined') {                         // SheetJS loaded from the CDN
+        try {
+          const verifications = records.filter((r) => r.type === 'Verification');
+          const matched = verifications.filter((r) => r.name !== 'Unknown');
+          const avg = (list, key, digits) => list.length       // mean of a numeric field, or N/A
+            ? (list.reduce((s, r) => s + parseFloat(r[key] || 0), 0) / list.length).toFixed(digits)
+            : 'N/A';
+          const summary = [
+            ['FACESENSE — BIOMETRIC AUDIT REPORT'],
+            [`Generated: ${reportDate} at ${reportTime}`],
+            [],
+            ['METRIC', 'VALUE'],
+            ['Total Records', records.length],
+            ['Verifications', verifications.length],
+            ['Successful Matches', matched.length],
+            ['Unknown / Rejected', verifications.length - matched.length],
+            ['Average Match Confidence', `${avg(matched, 'accuracy', 1)}%`],
+            ['Average Latency', `${avg(verifications, 'latency', 3)}s`],
+            ['Embedding Architecture', 'ArcFace ResNet-100 (512-D)'],
+            ['Anti-Spoofing Gate', 'FasNet'],
+          ];
+          const wb = XLSX.utils.book_new();                      // new workbook
+          XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), 'Executive Summary');
+          XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([headers, ...rows]), 'Verification Logs');
+          XLSX.writeFile(wb, fileName);                          // triggers download
+          toast(`Exported report → ${fileName}`);
+          return;
+        } catch (err) {
+          console.warn('XLSX export failed, falling back to CSV:', err);
+        }
+      }
+
+      // CSV fallback: quote every value and escape embedded quotes
+      try {
+        const csv = [headers, ...rows]
+          .map((row) => row.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
+          .join('\n');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+        link.download = fileName.replace('.xlsx', '.csv');
+        document.body.appendChild(link);
+        link.click();                                            // start the download
+        link.remove();
+        toast(`Exported audit logs (CSV) → ${link.download}`);
+      } catch (e) {
+        toast('Export error: ' + e.message, true);
+      }
+    }
+    ['exportLogBtn', 'exportLogBtnMini', 'adminExportLogBtn'].forEach((id) => $(id).addEventListener('click', triggerExport));
+
+    // ========================================================================
+    // 13. Startup
+    // ========================================================================
+    showView();                                                  // pick the view from the URL hash
+    initCamera();                                                // start webcam → tracker → auto-scan
+  </script>
 </body>
 </html>

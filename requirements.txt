@@ -1,0 +1,16 @@
+# Face detection (MTCNN), recognition (ArcFace) and anti-spoofing (FasNet) wrapper
+deepface>=0.0.93
+# Backend for the ArcFace and MTCNN models
+tensorflow>=2.16
+# Keras 2 API required by DeepFace on TensorFlow 2.16+
+tf-keras
+# MTCNN face detector used by DeepFace
+mtcnn
+# PyTorch backend for the FasNet anti-spoofing model
+torch
+# Image decoding, resizing, colour conversion and filters
+opencv-python
+# Array maths for image processing
+numpy
+# DeepFace.find returns its results as pandas DataFrames
+pandas
