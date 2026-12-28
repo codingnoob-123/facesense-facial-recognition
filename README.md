@@ -67,7 +67,7 @@ where $G_\sigma$ is a Gaussian kernel and $*$ is convolution.
 
 2. Blend 30% of the original with 70% of the flattened image, clip to $[0, 255]$, then apply CLAHE (clip limit 2.0, 8 × 8 tiles):
 
-$$Y'' = \operatorname{CLAHE}\big(\operatorname{clip}(0.3\,Y' + 0.7\,F,\ 0,\ 255)\big)$$
+$$Y'' = \mathrm{CLAHE}\big(\mathrm{clip}(0.3\,Y' + 0.7\,F,\ 0,\ 255)\big)$$
 
 3. If the result is still dark, apply a gamma lift through a lookup table:
 
@@ -85,7 +85,7 @@ All three values are measured on the face box of the full-resolution frame.
 
 **Sharpness:** the variance of the Laplacian on the crop resized to 112 × 112. OpenCV's default 3 × 3 Laplacian kernel is used:
 
-$$\nabla^2 I = \begin{bmatrix} 0 & 1 & 0 \\ 1 & -4 & 1 \\ 0 & 1 & 0 \end{bmatrix} * I, \qquad B = \operatorname{Var}\left(\nabla^2 I\right) = \frac{1}{N}\sum_i \left(\nabla^2 I_i - \overline{\nabla^2 I}\right)^2$$
+$$\nabla^2 I = \begin{bmatrix} 0 & 1 & 0 \\ 1 & -4 & 1 \\ 0 & 1 & 0 \end{bmatrix} * I, \qquad B = \mathrm{Var}\left(\nabla^2 I\right) = \frac{1}{N}\sum_i \left(\nabla^2 I_i - \overline{\nabla^2 I}\right)^2$$
 
 $B < 12$ is rejected as `BLUR`.
 
@@ -126,7 +126,7 @@ A hand over the mouth keeps a normal skin chrominance, so it fails these rules a
 
 FasNet returns a verdict and a confidence $s \in [0, 1]$. When a mask is detected, it analyzes only the top 55% of the face ($h_{\text{ocular}} = \max(20, 0.55h)$). Skin micro-texture is measured as the variance of the Laplacian on the raw face crop. Unlike the blur check, this crop is not resized.
 
-$$T = \operatorname{Var}\left(\nabla^2 I_{\text{face}}\right)$$
+$$T = \mathrm{Var}\left(\nabla^2 I_{\text{face}}\right)$$
 
 If FasNet says "spoof" but is not confident and the texture looks like real skin, the frame is treated as live:
 
