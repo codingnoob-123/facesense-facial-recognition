@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FaceSense &mdash; Autonomous Biometric Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+  <link rel="stylesheet" href="styles.css?v=neo_redesign_v1" />
+</head>
+<body>
+
+  <!-- Top Marquee Ticker -->
+  <div class="marquee-bar">
+    <div class="marquee-track">
+      ★ FACESENSE AUTONOMOUS BIOMETRIC SUITE ★ ARCFACE RESNET-100 ★ FASNET DUAL-CROP ANTI-SPOOF ★ 60 FPS BLAZEFACE REAL-TIME ★ ZERO MANUAL CLICKS REQUIRED ★ OCULAR &amp; OCCLUSION ROBUST ★ &nbsp;&nbsp;&nbsp;&nbsp;
+      ★ FACESENSE AUTONOMOUS BIOMETRIC SUITE ★ ARCFACE RESNET-100 ★ FASNET DUAL-CROP ANTI-SPOOF ★ 60 FPS BLAZEFACE REAL-TIME ★ ZERO MANUAL CLICKS REQUIRED ★ OCULAR &amp; OCCLUSION ROBUST ★
+    </div>
+  </div>
+
+  <!-- Auxiliary Virtual Screen Light / Low-Light Flash Overlay -->
+  <div id="screenLightOverlay" class="screen-light-overlay"></div>
+
+  <div class="app-shell" id="userView">
+    
+    <!-- Top Navigation Header -->
+    <header class="app-nav">
+      <div class="nav-left">
+        <a href="index.html" class="brand-mark">
+          <div class="brand-icon-box">⚡</div>
+          <span class="brand-title">FaceSense</span>
+        </a>
+        <div class="system-status-pill">
+          <span class="status-pulse-dot"></span>
+          <span>Biometric Engine v2.4</span>
+        </div>
+      </div>
+
+      <div class="nav-right">
+        <button class="neo-btn neo-btn-mint" id="exportLogBtn" title="Export audit and scan reports to Excel / CSV">
+          <i class="fa-solid fa-file-excel"></i>
+          <span>Export Logs</span>
+        </button>
+        <a href="/original/index.html" class="neo-btn neo-btn-secondary" title="Switch to original classic design (runs on same port & port 7000)">
+          <i class="fa-solid fa-clock-rotate-left"></i>
+          <span>Original Design</span>
+        </a>
+        <a href="admin.html" class="neo-btn neo-btn-admin">
+          <i class="fa-solid fa-shield-halved"></i>
+          <span>Admin Portal</span>
+          <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:0.75rem;"></i>
+        </a>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Dashboard Grid -->
+    <main class="dashboard-grid">
+      
+      <!-- Left Column: Optical Sensor Viewport -->
+      <section class="neo-card">
+        <div class="card-header-neo">
+          <span class="sticker-tag sticker-tag-cyan">OPTICAL SENSOR // LIVE FEED</span>
+          <span class="sensor-pill-neo">60 FPS &bull; REAL-TIME</span>
+        </div>
+
+        <div class="camera-wrapper-neo" id="userVideoContainer">
+          <video id="webcamVideo" autoplay playsinline muted></video>
+          <div class="scan-overlay-neo" id="scanOverlay"></div>
+          
+          <div class="camera-corners-neo">
+            <div class="c-corner-neo tl"></div>
+            <div class="c-corner-neo tr"></div>
+            <div class="c-corner-neo bl"></div>
+            <div class="c-corner-neo br"></div>
+          </div>
+        </div>
+
+        <div class="viewport-actions-neo">
+          <button class="neo-btn neo-btn-primary" id="scanButton">
+            <i class="fa-solid fa-bolt"></i>
+            <span class="btn-text">Scan</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Right Column: Verification Dossier & Profile -->
+      <section class="neo-card">
+        
+        <div class="identity-status-row">
+          <span class="sticker-tag sticker-tag-pink">VERIFICATION DOSSIER</span>
+          <div class="status-badge-neo" id="matchStatusBadge">Auto-Scanning...</div>
+        </div>
+
+        <!-- Subject Hero Section -->
+        <div class="subject-hero-neo">
+          <div class="avatar-neo" id="matchAvatar">?</div>
+          <div class="subject-text-group">
+            <span class="subject-sub-label">IDENTIFIED SUBJECT</span>
+            <h1 class="subject-title" id="matchName">Waiting...</h1>
+          </div>
+        </div>
+
+        <!-- Confidence Progress Bar -->
+        <div class="confidence-block-neo">
+          <div class="confidence-header-neo">
+            <span><i class="fa-solid fa-gauge-high"></i> Confidence Score</span>
+            <span class="conf-value" id="confidenceScore">0%</span>
+          </div>
+          <div class="neo-progress-track">
+            <div class="neo-progress-bar" id="meterFill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Architectural Metrics Grid -->
+        <div class="metrics-grid-neo">
+          <div class="metric-cell-neo cell-yellow">
+            <span class="m-label-neo">Cosine Distance</span>
+            <span class="m-val-neo" id="distanceValue">&mdash;</span>
+          </div>
+          <div class="metric-cell-neo cell-mint">
+            <span class="m-label-neo">Inference Latency</span>
+            <span class="m-val-neo" id="latencyValue">&mdash;</span>
+          </div>
+          <div class="metric-cell-neo cell-cyan">
+            <span class="m-label-neo">Embedding Model</span>
+            <span class="m-val-neo">ArcFace ResNet</span>
+          </div>
+          <div class="metric-cell-neo cell-pink">
+            <span class="m-label-neo">Liveness Gate</span>
+            <span class="m-val-neo">FasNet v2 Dual</span>
+          </div>
+        </div>
+
+        <!-- Micro Activity Log -->
+        <div class="micro-activity-section">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span class="micro-activity-header"><i class="fa-solid fa-list-check"></i> Recent Audit Log</span>
+            <button class="neo-btn" id="exportLogBtnMini" style="padding: 4px 10px; font-size: 0.75rem;" title="Download logs">
+              <i class="fa-solid fa-file-excel"></i> Export
+            </button>
+          </div>
+          <div id="activityList" class="admin-activity-list-neo" style="max-height: 140px;">
+            <div class="activity-row-neo">
+              <span class="act-name">Autonomous Engine</span>
+              <span class="act-desc">System online &amp; monitoring</span>
+              <span class="act-status ok">READY</span>
+            </div>
+          </div>
+        </div>
+
+      </section>
+
+    </main>
+
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="script.js?v=lowlight_5s_v15"></script>
+</body>
+</html>

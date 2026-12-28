@@ -1,0 +1,19 @@
+# Face dataset & embeddings (private biometric data - kept local only)
+CASIA-Webface-Subset/
+*.pkl
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# Office temp files
+~$*
